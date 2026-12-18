@@ -112,20 +112,18 @@ RUN apt-get update \
 # Node 26 toolchain for JS/TS development, installed explicitly so the system
 # `node` on PATH is a known-good modern version for our tooling (and no older
 # than the base image's managed runtime).
-ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN curl -fsSL https://deb.nodesource.com/setup_26.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* \
-    # Node 26 no longer bundles Corepack, so install it explicitly (npm still
-    # ships with Node). Corepack then manages pnpm/yarn; also install a global
-    # TypeScript toolchain and the Claude Code CLI (alternate launch mode; the
-    # npm package installs the same self-contained native `claude` binary).
-    && npm install -g corepack@latest \
-    && corepack enable \
-    && corepack prepare pnpm@latest --activate \
-    && corepack prepare yarn@stable --activate \
-    && npm install -g typescript ts-node @tauri-apps/cli @anthropic-ai/claude-code
+    # Install the package managers (pnpm, yarn), the TypeScript toolchain and
+    # the Claude Code CLI (alternate launch mode; its npm package installs a
+    # self-contained native `claude` binary) directly with npm. We force the
+    # /usr/local prefix so the binaries land on PATH regardless of where the
+    # base image's managed Node points npm's global prefix. (We deliberately
+    # avoid corepack: on this base its shim isn't placed on PATH.)
+    && npm install -g --prefix /usr/local \
+         pnpm yarn typescript ts-node @tauri-apps/cli @anthropic-ai/claude-code
 
 # ---------------------------------------------------------------------------
 # Rust (system-wide via rustup) + native-dev components and tooling

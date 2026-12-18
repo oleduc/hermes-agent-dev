@@ -23,7 +23,7 @@ Linux (GUI) application development** — and can drive **Podman**, connect to
 | --- | --- |
 | **Python** | `python3`, `pip`, `venv`, `python3-dev`, [`uv`](https://github.com/astral-sh/uv), `pipx`, [`poetry`](https://python-poetry.org/) |
 | **Rust** | `rustup` + stable toolchain (system-wide), `clippy`, `rustfmt`, `cargo-watch`, `cargo-edit` |
-| **JS/TS** | Node.js 26 (matches the Hermes base requirement), `npm`, `pnpm` & `yarn` (via corepack), `typescript`, `ts-node` |
+| **JS/TS** | Node.js 26, `npm`, `pnpm` & `yarn`, `typescript`, `ts-node` (installed globally under `/usr/local`) |
 
 ### Build & native toolchain
 
