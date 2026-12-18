@@ -8,7 +8,8 @@ can build, test and ship software in **Python**, **Rust** and
 Linux (GUI) application development** — and can drive **Podman**, connect to
 **SSH** hosts, and emit **Wake-on-LAN** packets.
 
-- **Base image:** `docker.io/nousresearch/hermes-agent:v2026.9.11` — Hermes Agent v0.21.2, Debian 13 "trixie" (pinned for reproducible builds)
+- **Base image:** `docker.io/nousresearch/hermes-agent:stable` — tracks the latest **stable** Hermes release (Debian 13 "trixie"). Rebuild to pick up new Hermes versions; pin an exact tag/digest if you need reproducible builds.
+- **Launchable as:** the **Hermes** agent (default) or **Claude Code in Remote Control mode** — see [Launch modes](#launch-modes-hermes-or-claude-code-remote-control).
 - **Published to:** GitHub Container Registry — `ghcr.io/oleduc/hermes-agent-dev`
 - **License:** MIT
 
@@ -59,6 +60,13 @@ manager, file event logger).
   (raw Ethernet frame) so you can wake hosts on the LAN.
 - Diagnostics: `iproute2`, `iputils-ping`.
 
+### Agent CLIs
+
+- **Hermes** — the base image's `hermes` CLI and agent (the default launch mode).
+- **Claude Code** — [`@anthropic-ai/claude-code`](https://www.npmjs.com/package/@anthropic-ai/claude-code)
+  (`claude`), so the container can run as a Claude Code **Remote Control** server
+  as an alternative to Hermes. See [Launch modes](#launch-modes-hermes-or-claude-code-remote-control).
+
 ### Misc CLI
 
 `git`, `curl`, `wget`, `jq`, `ripgrep`, `unzip`, `xz-utils`, `gnupg`.
@@ -86,6 +94,52 @@ docker build -t hermes-agent-dev .
 ```bash
 docker run --rm -it hermes-agent-dev bash
 ```
+
+### Launch modes: Hermes or Claude Code (Remote Control)
+
+The container's entrypoint selects which agent to run via the `AGENT`
+environment variable:
+
+| `AGENT` | What runs |
+| --- | --- |
+| _unset_ / `hermes` | **Default.** Hands off to the base image's Hermes entrypoint unchanged (full s6 supervision tree); arguments pass through, e.g. `docker run <image> chat -q "hi"`. |
+| `claude` (or `claude-code`) | Runs `claude remote-control` — a Claude Code **Remote Control** server you drive from claude.ai / the Claude app. |
+
+```bash
+# Default — run Hermes exactly as the base image does
+docker run --rm -it ghcr.io/oleduc/hermes-agent-dev:latest
+
+# Claude Code in Remote Control mode
+docker run --rm -it \
+  -e AGENT=claude \
+  -e CLAUDE_RC_NAME="hermes-dev container" \
+  -v "$HOME/.claude:/root/.claude" \
+  -v "$PWD:/workspace" -e CLAUDE_WORKDIR=/workspace \
+  ghcr.io/oleduc/hermes-agent-dev:latest
+```
+
+**Remote Control prerequisites** (enforced/eased by the entrypoint):
+
+- **Subscription login, supplied at runtime.** Remote Control needs a
+  claude.ai subscription login — **API keys, `CLAUDE_CODE_OAUTH_TOKEN` and
+  `setup-token` do _not_ work for it**. Mount a config directory that was
+  already logged in with `claude auth login` on another machine (default
+  `/root/.claude`, or set `CLAUDE_CONFIG_DIR`). The entrypoint runs
+  `claude auth status` first and exits with a clear message if it isn't
+  logged in, rather than hanging on a prompt.
+- **One-time "Enable Remote Control" acceptance.** There is no documented
+  headless way to accept this, so accept it once interactively on the machine
+  whose config directory you mount (run `claude remote-control` there and
+  answer the prompt); the acceptance then travels in that config.
+- **Workspace trust** is handled for you: the entrypoint marks
+  `CLAUDE_WORKDIR` trusted (`hasTrustDialogAccepted`) so the non-interactive
+  trust prompt can't block startup.
+- **Network:** outbound HTTPS to claude.ai must be reachable.
+
+Tunables: `CLAUDE_WORKDIR` (dir to serve), `CLAUDE_RC_NAME` (`--name`),
+`CLAUDE_PERMISSION_MODE` (`--permission-mode`, e.g. `bypassPermissions` for an
+isolated container). Extra container arguments are appended to
+`claude remote-control` verbatim.
 
 ### Verify the toolchains
 
@@ -143,6 +197,34 @@ docker run --rm --network host --cap-add NET_RAW hermes-agent-dev \
 
 ---
 
+## Data persistence & upgrading
+
+Hermes stores its persistent state (config, session database, etc.) under
+**`/opt/data`** inside the container (the `hermes` user's home, declared as a
+`VOLUME` by the base image). Mount a host directory or named volume there to
+keep data across container recreations:
+
+```bash
+docker run -d --name hermes \
+  -v "$HOME/.hermes:/opt/data" \
+  -e HERMES_UID="$(id -u)" -e HERMES_GID="$(id -g)" \
+  ghcr.io/oleduc/hermes-agent-dev:latest
+```
+
+`HERMES_UID`/`HERMES_GID` (default `10000`) set the UID/GID Hermes runs as, so
+files created in the volume stay owned by your host user. Claude Code's
+Remote Control credentials live separately in the config dir you mount for
+that mode (default `/root/.claude`, or `CLAUDE_CONFIG_DIR`).
+
+**Upgrading** (and existing volumes): this image tracks Hermes `:stable`, so
+rebuilding/pulling a newer image is how you move to a newer Hermes. Per Nous's
+guidance, the Docker upgrade path is simply *pull the newer image and recreate
+the container* against the **same `/opt/data` volume** — Hermes migrates its
+own on-disk data on startup; there is no separate migrate command for Docker
+(`hermes update` is for non-container CLI installs). As with any stateful
+upgrade, **back up the `/opt/data` volume before a major version jump** and
+avoid downgrading onto data written by a newer version.
+
 ## Building & publishing (CI)
 
 Images are built by
@@ -151,9 +233,10 @@ Images are built by
 
 - **On pull requests** (opened / updated / reopened) the `build` job builds
   the image, loads it, and runs a **runtime smoke test**
-  ([`ci/smoke-test.sh`](ci/smoke-test.sh)) that invokes the base `hermes` CLI
-  inside the image to prove it actually *runs* on top of our layers — not just
-  that it builds. Nothing is pushed and no registry login happens.
+  ([`ci/smoke-test.sh`](ci/smoke-test.sh)) that runs the base `hermes` CLI and
+  the `claude` CLI, and checks the dual-launch entrypoint is wired up — proving
+  the image actually *runs* on top of our layers, not just that it builds.
+  Nothing is pushed and no registry login happens.
 - **On version tags** (`v*`) the `publish` job builds, runs the same smoke
   test, and only then publishes the semantic version tags below and updates
   `latest` to the same validated image. Merges to `main` do not publish an
@@ -185,9 +268,13 @@ are required.
 ├── Dockerfile                  # The image definition (see inline comments)
 ├── README.md                   # This file
 ├── LICENSE                     # MIT
+├── docker/
+│   └── container-entrypoint.sh # Dual-launch entrypoint (Hermes | Claude Code)
+├── ci/
+│   └── smoke-test.sh           # Runtime smoke test run by CI
 └── .github/
     └── workflows/
-        └── publish.yml         # Tag-triggered build & push to GHCR
+        └── publish.yml         # PR build + smoke test; tag-triggered push to GHCR
 ```
 
 ## Extending the image

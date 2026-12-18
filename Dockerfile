@@ -6,10 +6,12 @@
 # both web development and native Linux (GUI) application development, plus
 # tooling to drive Podman, connect to SSH hosts and emit Wake-on-LAN packets.
 #
-# Base image pinned to a specific dated tag for reproducible builds; bump this
-# when picking up a newer Hermes release (see its changelog for migration
-# steps). v2026.9.11 == Hermes Agent v0.21.2.
-FROM docker.io/nousresearch/hermes-agent:v2026.9.11
+# Base image: track the Hermes "stable" channel so rebuilds pick up the latest
+# stable release (Nous's recommended Docker tag). Hermes upgrades in place
+# against the existing /opt/data volume — see the README "Upgrading" section.
+# For fully reproducible builds, pin an exact version (e.g. :v1.0.7) or a
+# digest instead.
+FROM docker.io/nousresearch/hermes-agent:stable
 
 # Non-interactive apt for reproducible, unattended builds.
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -105,12 +107,11 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # ---------------------------------------------------------------------------
-# Node.js 26 + JS/TS tooling
+# Node.js 26 + JS/TS tooling + Claude Code CLI
 # ---------------------------------------------------------------------------
-# Hermes Agent v0.20.0 made Node 26 a hard requirement ("Node 26 required
-# across installers/heal/upgrade, managed Node/uv resolve before bare PATH").
-# Install Node 26 explicitly so the system `node` on PATH matches the base's
-# managed runtime instead of downgrading it to the distro LTS.
+# Node 26 toolchain for JS/TS development, installed explicitly so the system
+# `node` on PATH is a known-good modern version for our tooling (and no older
+# than the base image's managed runtime).
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN curl -fsSL https://deb.nodesource.com/setup_26.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
@@ -118,12 +119,13 @@ RUN curl -fsSL https://deb.nodesource.com/setup_26.x | bash - \
     && rm -rf /var/lib/apt/lists/* \
     # Node 26 no longer bundles Corepack, so install it explicitly (npm still
     # ships with Node). Corepack then manages pnpm/yarn; also install a global
-    # TypeScript toolchain.
+    # TypeScript toolchain and the Claude Code CLI (alternate launch mode; the
+    # npm package installs the same self-contained native `claude` binary).
     && npm install -g corepack@latest \
     && corepack enable \
     && corepack prepare pnpm@latest --activate \
     && corepack prepare yarn@stable --activate \
-    && npm install -g typescript ts-node @tauri-apps/cli
+    && npm install -g typescript ts-node @tauri-apps/cli @anthropic-ai/claude-code
 
 # ---------------------------------------------------------------------------
 # Rust (system-wide via rustup) + native-dev components and tooling
@@ -161,7 +163,21 @@ RUN mkdir -p /etc/containers \
     && printf '[engine]\ncgroup_manager = "cgroupfs"\nevents_logger = "file"\n' \
         > /etc/containers/containers.conf
 
+# ---------------------------------------------------------------------------
+# Dual-launch entrypoint: Hermes (default) or Claude Code Remote Control
+# ---------------------------------------------------------------------------
+# Fail the build loudly if the base image ever moves its entrypoint, so the
+# default (Hermes) launch can't silently break — the launcher execs this path.
+RUN test -x /opt/hermes/docker/entrypoint-dispatch.sh \
+    || { echo "ERROR: base Hermes entrypoint moved; update docker/container-entrypoint.sh" >&2; exit 1; }
+
+COPY docker/container-entrypoint.sh /usr/local/bin/container-entrypoint.sh
+RUN chmod +x /usr/local/bin/container-entrypoint.sh
+# AGENT=hermes (default) preserves the base behavior exactly; AGENT=claude runs
+# `claude remote-control`. The base CMD is empty and stays empty.
+ENTRYPOINT ["/usr/local/bin/container-entrypoint.sh"]
+
 LABEL org.opencontainers.image.title="hermes-agent-dev" \
-      org.opencontainers.image.description="Fullstack (Python/Rust/JS-TS) + native Linux app dev image with Podman, SSH and Wake-on-LAN tooling, built on nousresearch/hermes-agent." \
+      org.opencontainers.image.description="Fullstack (Python/Rust/JS-TS) + native Linux app dev image with Podman, SSH and Wake-on-LAN tooling, launchable as Hermes or Claude Code (Remote Control), built on nousresearch/hermes-agent." \
       org.opencontainers.image.source="https://github.com/oleduc/hermes-agent-dev" \
       org.opencontainers.image.licenses="MIT"
