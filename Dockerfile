@@ -107,7 +107,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # ---------------------------------------------------------------------------
-# Node.js 26 + JS/TS tooling + Claude Code CLI
+# Node.js 26 + JS/TS tooling
 # ---------------------------------------------------------------------------
 # Node 26 toolchain for JS/TS development, installed explicitly so the system
 # `node` on PATH is a known-good modern version for our tooling (and no older
@@ -116,14 +116,31 @@ RUN curl -fsSL https://deb.nodesource.com/setup_26.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* \
-    # Install the package managers (pnpm, yarn), the TypeScript toolchain and
-    # the Claude Code CLI (alternate launch mode; its npm package installs a
-    # self-contained native `claude` binary) directly with npm. We force the
-    # /usr/local prefix so the binaries land on PATH regardless of where the
-    # base image's managed Node points npm's global prefix. (We deliberately
-    # avoid corepack: on this base its shim isn't placed on PATH.)
+    # Install the package managers (pnpm, yarn) and the TypeScript toolchain
+    # directly with npm, forced to the /usr/local prefix so the binaries land
+    # on PATH regardless of where the base image's managed Node points npm's
+    # global prefix. (We deliberately avoid corepack: on this base its shim
+    # isn't placed on PATH.)
     && npm install -g --prefix /usr/local \
-         pnpm yarn typescript ts-node @tauri-apps/cli @anthropic-ai/claude-code
+         pnpm yarn typescript ts-node @tauri-apps/cli
+
+# ---------------------------------------------------------------------------
+# Claude Code CLI (alternate launch mode — see docker/container-entrypoint.sh)
+# ---------------------------------------------------------------------------
+# Install the self-contained native `claude` binary to a SYSTEM path. Both the
+# npm package and install.sh place the binary under $HOME, which on this base
+# is /opt/data — a declared VOLUME whose build-time contents are discarded at
+# runtime. Fetching the (glibc, amd64) binary straight to /usr/local/bin makes
+# `claude` available to any runtime user, independent of $HOME and the volume.
+# Checksum-verified against the release manifest; `--version` sanity-checks it.
+RUN set -eux; \
+    base="https://downloads.claude.ai/claude-code-releases"; \
+    ver="$(curl -fsSL "$base/latest")"; \
+    sum="$(curl -fsSL "$base/$ver/manifest.json" | jq -r '.platforms["linux-x64"].checksum')"; \
+    curl -fsSL -o /usr/local/bin/claude "$base/$ver/linux-x64/claude"; \
+    echo "${sum}  /usr/local/bin/claude" | sha256sum -c -; \
+    chmod 0755 /usr/local/bin/claude; \
+    claude --version
 
 # ---------------------------------------------------------------------------
 # Rust (system-wide via rustup) + native-dev components and tooling

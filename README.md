@@ -63,9 +63,9 @@ manager, file event logger).
 ### Agent CLIs
 
 - **Hermes** — the base image's `hermes` CLI and agent (the default launch mode).
-- **Claude Code** — [`@anthropic-ai/claude-code`](https://www.npmjs.com/package/@anthropic-ai/claude-code)
-  (`claude`), so the container can run as a Claude Code **Remote Control** server
-  as an alternative to Hermes. See [Launch modes](#launch-modes-hermes-or-claude-code-remote-control).
+- **Claude Code** — the `claude` CLI (self-contained native binary installed to
+  `/usr/local/bin`), so the container can run as a Claude Code **Remote Control**
+  server as an alternative to Hermes. See [Launch modes](#launch-modes-hermes-or-claude-code-remote-control).
 
 ### Misc CLI
 
