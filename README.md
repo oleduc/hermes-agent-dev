@@ -108,38 +108,84 @@ environment variable:
 ```bash
 # Default — run Hermes exactly as the base image does
 docker run --rm -it ghcr.io/oleduc/hermes-agent-dev:latest
+```
 
-# Claude Code in Remote Control mode
+#### Claude Code mode, step 1: log in once
+
+Remote Control only accepts a **claude.ai subscription login** (Pro, Max,
+Ultra, Team or Enterprise). It rejects API keys (`ANTHROPIC_API_KEY`,
+`apiKeyHelper`), `ANTHROPIC_AUTH_TOKEN`, and `CLAUDE_CODE_OAUTH_TOKEN` /
+`claude setup-token` tokens, so you can't pass a key in an environment
+variable. Instead, log in once interactively into a persistent config folder:
+
+```bash
 docker run --rm -it \
+  -v claude-config:/claude -e CLAUDE_CONFIG_DIR=/claude \
+  --entrypoint bash ghcr.io/oleduc/hermes-agent-dev:latest
+
+# inside the container:
+claude auth login       # no browser here: press c to copy the login URL, open it
+                        # in any browser, paste the code back if asked
+claude remote-control   # answer "Enable Remote Control?" with y, then Ctrl+C
+```
+
+`CLAUDE_CONFIG_DIR` keeps the login (`.credentials.json`) **and** Claude
+Code's settings file (`.claude.json`) in that one folder. With the default
+(`~/.claude` mounted on its own), `.claude.json` sits outside the mount and is
+lost whenever the container is recreated. The "Enable Remote Control?" prompt
+has no non-interactive way to answer it, so a detached container that asked
+again would never start.
+
+#### Claude Code mode, step 2: run it
+
+```bash
+docker run -d --name claude-rc \
   -e AGENT=claude \
   -e CLAUDE_RC_NAME="hermes-dev container" \
-  -v "$HOME/.claude:/root/.claude" \
-  -v "$PWD:/workspace" -e CLAUDE_WORKDIR=/workspace \
+  -v claude-config:/claude -e CLAUDE_CONFIG_DIR=/claude \
+  -v "$PWD:/workspace" \
   ghcr.io/oleduc/hermes-agent-dev:latest
 ```
 
-**Remote Control prerequisites** (enforced/eased by the entrypoint):
+The session appears in your session list at claude.ai/code and in the Claude
+app under `CLAUDE_RC_NAME`. On Team and Enterprise plans, an org admin must
+first turn on Remote Control in the admin settings.
 
-- **Subscription login, supplied at runtime.** Remote Control needs a
-  claude.ai subscription login — **API keys, `CLAUDE_CODE_OAUTH_TOKEN` and
-  `setup-token` do _not_ work for it**. Mount a config directory that was
-  already logged in with `claude auth login` on another machine (default
-  `/root/.claude`, or set `CLAUDE_CONFIG_DIR`). The entrypoint runs
-  `claude auth status` first and exits with a clear message if it isn't
-  logged in, rather than hanging on a prompt.
-- **One-time "Enable Remote Control" acceptance.** There is no documented
-  headless way to accept this, so accept it once interactively on the machine
-  whose config directory you mount (run `claude remote-control` there and
-  answer the prompt); the acceptance then travels in that config.
-- **Workspace trust** is handled for you: the entrypoint marks
-  `CLAUDE_WORKDIR` trusted (`hasTrustDialogAccepted`) so the non-interactive
-  trust prompt can't block startup.
-- **Network:** outbound HTTPS to claude.ai must be reachable.
+What the entrypoint does in this mode:
 
-Tunables: `CLAUDE_WORKDIR` (dir to serve), `CLAUDE_RC_NAME` (`--name`),
-`CLAUDE_PERMISSION_MODE` (`--permission-mode`, e.g. `bypassPermissions` for an
-isolated container). Extra container arguments are appended to
-`claude remote-control` verbatim.
+- **Clears `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and
+  `CLAUDE_CODE_OAUTH_TOKEN`.** They take precedence over the subscription
+  login, so a stray value would block Remote Control even with a valid login
+  mounted.
+- **Checks the login** with `claude auth status`. It exits with login
+  instructions if nobody is logged in, or if an API key or token is still in
+  use (for example one set through a settings file), instead of hanging.
+- **Trusts the working folder** (`hasTrustDialogAccepted` in `.claude.json`)
+  so the trust prompt can't block startup.
+- Runs `claude remote-control` in `CLAUDE_WORKDIR` (default `/workspace`;
+  the image's own working directory is the Hermes install, `/opt/hermes`).
+
+Tunables: `CLAUDE_WORKDIR` (folder to serve, default `/workspace`),
+`CLAUDE_RC_NAME` (`--name`), `CLAUDE_PERMISSION_MODE` (`--permission-mode`),
+`CLAUDE_CONFIG_DIR` (login + settings folder). Extra container arguments are
+appended to `claude remote-control` verbatim. Outbound HTTPS to claude.ai must
+be reachable.
+
+#### Driving it from Claude Duet
+
+[Claude Duet](https://claude.com/product/claude-duet) can start Claude Code
+sessions and message running ones through Remote Control, so this container
+needs no extra setup for it:
+
+1. Log the container in (step 1) with **the same claude.ai account** Duet uses.
+   Duet only sees Remote Control sessions on its own account.
+2. Run it (step 2) with a recognizable `CLAUDE_RC_NAME`, so you can tell Duet
+   which session to use.
+3. Decide how much Duet may do unattended. With the default permission mode,
+   actions that need approval wait for someone to approve them.
+   `-e CLAUDE_PERMISSION_MODE=bypassPermissions` lets the session run tools
+   without asking. Use it only in an isolated, throwaway container with no
+   secrets or host mounts you aren't willing to expose.
 
 ### Verify the toolchains
 
@@ -213,8 +259,8 @@ docker run -d --name hermes \
 
 `HERMES_UID`/`HERMES_GID` (default `10000`) set the UID/GID Hermes runs as, so
 files created in the volume stay owned by your host user. Claude Code's
-Remote Control credentials live separately in the config dir you mount for
-that mode (default `/root/.claude`, or `CLAUDE_CONFIG_DIR`).
+login and settings live separately, in the folder `CLAUDE_CONFIG_DIR` points
+at (the `claude-config` volume in the examples above).
 
 **Upgrading** (and existing volumes): this image tracks Hermes `:stable`, so
 rebuilding/pulling a newer image is how you move to a newer Hermes. Per Nous's
@@ -234,7 +280,8 @@ Images are built by
 - **On pull requests** (opened / updated / reopened) the `build` job builds
   the image, loads it, and runs a **runtime smoke test**
   ([`ci/smoke-test.sh`](ci/smoke-test.sh)) that runs the base `hermes` CLI and
-  the `claude` CLI, and checks the dual-launch entrypoint is wired up — proving
+  the `claude` CLI, checks the dual-launch entrypoint is wired up, and runs
+  Claude mode once without a login to check its login guard — proving
   the image actually *runs* on top of our layers, not just that it builds.
   Nothing is pushed and no registry login happens.
 - **On version tags** (`v*`) the `publish` job builds, runs the same smoke
