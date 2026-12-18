@@ -40,7 +40,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Smoke test (hermes CLI + toolchains)
+      - name: Smoke test (hermes + claude CLIs)
         run: ci/smoke-test.sh "${{ env.CI_IMAGE }}"
 
   # Version tags: build, smoke-test, then publish to GHCR. Only the image that
@@ -88,7 +88,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Smoke test (hermes CLI + toolchains)
+      - name: Smoke test (hermes + claude CLIs)
         run: ci/smoke-test.sh "${{ env.CI_IMAGE }}"
 
       - name: Build and push
